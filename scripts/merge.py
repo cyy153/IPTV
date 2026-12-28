@@ -39,7 +39,10 @@ SOURCES = [
     },
     {
         "name": "fanmingming/index",
-        "urls": ["https://m3u.ibert.me/fmml_index.m3u"],
+        "urls": [
+            "https://m3u.ibert.me/fmml_index.m3u",
+            "https://raw.githubusercontent.com/fanmingming/live/main/tv/m3u/index.m3u",
+        ],
     },
     {
         "name": "fanmingming/ipv4",
@@ -56,6 +59,22 @@ SOURCES = [
         ],
     },
 
+    {
+        "name": "zbefine/iptv",
+        "urls": [
+            "https://raw.githubusercontent.com/zbefine/iptv/main/iptv.m3u",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/zbefine/iptv/main/iptv.m3u",
+        ],
+        "skip": r"港澳|香港|澳门|台湾|海外|国际|成人|酒店|VIP|日本|韩国|美国|欧洲|新马|测试",
+    },
+    {
+        "name": "iptv-org/cn",
+        "urls": [
+            "https://iptv-org.github.io/iptv/countries/cn.m3u",
+            "https://gh-proxy.com/https://iptv-org.github.io/iptv/countries/cn.m3u",
+        ],
+        "skip": r"港澳|香港|澳门|台湾|海外|国际|成人|VIP|日本|韩国|美国|欧洲",
+    },
     {
         "name": "imDazui/广东本地",
         "urls": [
@@ -82,7 +101,8 @@ OUTPUT = os.path.join(REPO_ROOT, "aptv-merged.m3u")
 STATUS = os.path.join(REPO_ROOT, "data", "status.json")
 
 PROBE_WORKERS = 32
-PROBE_TIMEOUT = 10
+PROBE_TIMEOUT = 12
+PROBE_ATTEMPTS = 2
 
 GROUP_ALIAS = {
     "央视备用": "央视频道",
@@ -253,7 +273,7 @@ def base_key(name):
     return re.sub(r"[\s\-_·.、|/]+", "", n)
 
 
-def probe(url):
+def probe(url, _retry=True):
     """返回 alive / dead / unknown
 
     alive   : 明确取到内容
@@ -284,8 +304,12 @@ def probe(url):
         reason = str(getattr(exc, "reason", exc))
         if "Name or service" in reason or "No address" in reason or "refused" in reason:
             return "dead"
+        if _retry:
+            return probe(url, _retry=False)
         return "unknown"
     except Exception:
+        if _retry:
+            return probe(url, _retry=False)
         return "unknown"
 
 
@@ -352,6 +376,9 @@ def build():
         print(f"  {len(items)} 条")
         all_items.extend(items)
 
+    # 大源里无法归类到已知分组的条目直接丢弃，避免污染“其他”
+    bulk_ranks = {i for i, src in enumerate(SOURCES) if src["name"] in ("zbefine/iptv", "iptv-org/cn")}
+
     # 归组后按频道聚合，保留全部候选线路
     chans = {}
     for item in all_items:
@@ -365,6 +392,8 @@ def build():
             group = mapped or "其他"
         if group in ("地方频道", "其他") and GD_RE.search(item["name"]):
             group = "广东频道·公网"
+        if group == "其他" and item["src"] in bulk_ranks:
+            continue
         if item["name"].startswith("CHC"):
             group = "电影频道"
         if group == "央视频道":
