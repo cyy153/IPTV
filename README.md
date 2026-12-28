@@ -2,7 +2,8 @@
 
 个人测试用途，仅收集公开可访问的流地址。
 
-- 订阅地址：`https://cdn.jsdelivr.net/gh/cyy153/IPTV@main/aptv-merged.m3u`
+- 订阅地址（推荐，实时生效）：`https://gh-proxy.com/https://raw.githubusercontent.com/cyy153/IPTV/main/aptv-merged.m3u`
+- 备用地址（jsDelivr，有 12 小时缓存，可能滞后）：`https://cdn.jsdelivr.net/gh/cyy153/IPTV@main/aptv-merged.m3u`
 - 适配播放器：APTV（Apple TV / iOS）、TiviMate 等支持 M3U 的播放器
 - 更新方式：每天北京时间 04:00 自动抓取上游、合并去重、优先保留高清线路，提交后自动刷新 CDN 缓存
 
