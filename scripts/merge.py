@@ -76,6 +76,22 @@ SOURCES = [
         "skip": r"港澳|香港|澳门|台湾|海外|国际|成人|VIP|日本|韩国|美国|欧洲",
     },
     {
+        "name": "best-fan/iptv-sources",
+        "urls": [
+            "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_all.m3u8",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_all.m3u8",
+        ],
+        "skip": r"港澳|香港|澳门|台湾|海外|国际|成人|VIP|日本|韩国|美国|欧洲",
+    },
+    {
+        "name": "kimwang1978/collect-txt",
+        "urls": [
+            "https://raw.githubusercontent.com/kimwang1978/collect-txt/main/bbxx365_lite.m3u",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/kimwang1978/collect-txt/main/bbxx365_lite.m3u",
+        ],
+        "skip": r"港澳|香港|澳门|台湾|海外|国际|成人|VIP|日本|韩国|美国|欧洲|斗鱼|虎牙|B站",
+    },
+    {
         "name": "imDazui/广东本地",
         "urls": [
             "https://raw.githubusercontent.com/imDazui/Tvlist-awesome-m3u-m3u8/master/m3u/%E5%B9%BF%E4%B8%9Ciptv.m3u",
@@ -376,8 +392,11 @@ def build():
         print(f"  {len(items)} 条")
         all_items.extend(items)
 
+    DROP_GROUPS = {"历年春晚", "体育频道", "数字频道", "解说频道"}
+    MAX_CANDS = 4
+
     # 大源里无法归类到已知分组的条目直接丢弃，避免污染“其他”
-    bulk_ranks = {i for i, src in enumerate(SOURCES) if src["name"] in ("zbefine/iptv", "iptv-org/cn")}
+    bulk_ranks = {i for i, src in enumerate(SOURCES) if src["name"] in ("zbefine/iptv", "iptv-org/cn", "best-fan/iptv-sources", "kimwang1978/collect-txt")}
 
     # 归组后按频道聚合，保留全部候选线路
     chans = {}
@@ -392,6 +411,8 @@ def build():
             group = mapped or "其他"
         if group in ("地方频道", "其他") and GD_RE.search(item["name"]):
             group = "广东频道·公网"
+        if group in DROP_GROUPS:
+            continue
         if group == "其他" and item["src"] in bulk_ranks:
             continue
         if item["name"].startswith("CHC"):
@@ -400,9 +421,26 @@ def build():
             fixed = norm_cctv(item["name"])
             if fixed:
                 item["name"] = fixed
+            elif re.match(r"^CETV[\s\-]?[14]$", item["name"].upper().strip()):
+                item["name"] = item["name"].upper().replace(" ", "").replace("CETV-", "CETV-")
+                item["name"] = "CETV-" + item["name"][-1]
+            else:
+                continue  # 只保留 CCTV-1~17、CCTV-5+ 与 CETV-1/4
         item["group"] = group
         key = (group, base_key(item["name"]))
         chans.setdefault(key, []).append(item)
+
+    for key, cands in list(chans.items()):
+        cands.sort(
+            key=lambda c: (
+                1 if is_ipv6(c["url"]) else 0,
+                -quality(c["name"]),
+                0 if c["url"].startswith("https://") else 1,
+                c["src"],
+            )
+        )
+        chans[key] = cands[:MAX_CANDS]
+    all_items = [c for cands in chans.values() for c in cands]
 
     print(f"频道去重后 {len(chans)} 个，候选线路 {len(all_items)} 条")
 
