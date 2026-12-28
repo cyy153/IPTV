@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""抓取上游直播源，合并去重并优先保留高画质线路，生成 aptv-merged.m3u
+"""合并多个公开直播源，测活筛选、失效自动替换、高清优先，生成 aptv-merged.m3u
 
 个人测试用途，仅收集公开可访问的流地址。
 """
 
-import re
 import os
+import re
 import sys
+import json
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
-# 上游源：urls 依次尝试（直连失败自动回退到镜像）
-# force_group 为 None 时沿用原列表分组；skip 用于过滤与主列表重复的频道
 SOURCES = [
     {
         "name": "Kimentanm/aptv",
@@ -19,8 +19,6 @@ SOURCES = [
             "https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u",
             "https://gh-proxy.com/https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u",
         ],
-        "force_group": None,
-        "skip": None,
     },
     {
         "name": "vbskycn/iptv",
@@ -28,17 +26,28 @@ SOURCES = [
             "https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
             "https://gh-proxy.com/https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
         ],
-        "force_group": None,
-        "skip": None,
     },
     {
-        "name": "imDazui/广东IPTV",
+        "name": "fanmingming/itv",
+        "urls": ["https://m3u.ibert.me/fmml_itv.m3u"],
+    },
+    {
+        "name": "fanmingming/ipv6",
+        "urls": ["https://m3u.ibert.me/fmml_ipv6.m3u"],
+        "require_ipv6": True,
+    },
+    {
+        "name": "fanmingming/index",
+        "urls": ["https://m3u.ibert.me/fmml_index.m3u"],
+    },
+
+    {
+        "name": "imDazui/广东本地",
         "urls": [
             "https://raw.githubusercontent.com/imDazui/Tvlist-awesome-m3u-m3u8/master/m3u/%E5%B9%BF%E4%B8%9Ciptv.m3u",
             "https://gh-proxy.com/https://raw.githubusercontent.com/imDazui/Tvlist-awesome-m3u-m3u8/master/m3u/%E5%B9%BF%E4%B8%9Ciptv.m3u",
         ],
-        "force_group": "广东频道",
-        # 央视、卫视、课堂点播类已在主列表或不适合直播观看，这里只留广东本地台
+        "force_group": "广东频道·电信",
         "skip": (
             r"^CCTV|课堂|卫视$|^东方|^上海|^天津|^北京|^湖南|^浙江|^江苏|^安徽|^山东|^江西|^湖北|^辽宁|"
             r"^黑龙江|^贵州|^四川|^河南|^云南|^重庆|^河北|^东南|^广西|^吉林|^陕西|^山西|"
@@ -46,17 +55,19 @@ SOURCES = [
         ),
     },
     {
-        # 公网可访问的广东本地台，由本地实测后整理，见 data/guangdong.m3u
         "name": "公网广东台",
         "file": "data/guangdong.m3u",
         "force_group": "广东频道·公网",
-        "skip": None,
-        # 优先处理：同一流地址若多个源都有，保留到「广东频道·公网」分组
         "first": True,
     },
 ]
 
-OUTPUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "aptv-merged.m3u")
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUTPUT = os.path.join(REPO_ROOT, "aptv-merged.m3u")
+STATUS = os.path.join(REPO_ROOT, "data", "status.json")
+
+PROBE_WORKERS = 32
+PROBE_TIMEOUT = 10
 
 GROUP_MAP = {
     "央视IPV4": "央视频道",
@@ -73,8 +84,8 @@ GROUP_MAP = {
 GROUP_ORDER = [
     "央视频道",
     "卫视频道",
-    "广东频道",
     "广东频道·公网",
+    "广东频道·电信",
     "4K/8K频道",
     "电影频道",
     "历年春晚",
@@ -85,9 +96,9 @@ GROUP_ORDER = [
     "数字频道",
     "解说频道",
     "其他",
+    "备用·待验证",
 ]
 
-# 广东省内地市台关键词，用于把散落在地方频道里的广东台归入「广东频道」
 GD_RE = re.compile(
     "广东|广州|深圳|珠海|汕头|佛山|韶关|湛江|肇庆|江门|茂名|惠州|梅州|汕尾|河源|阳江|清远|东莞|中山|潮州|揭阳|云浮|番禺|增城|顺德|南海"
 )
@@ -100,18 +111,15 @@ HEADER = (
 
 
 def fetch(urls, timeout=30):
-    last_err = None
+    last = None
     for url in urls:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (APTV-Merger)"})
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read()
-            print(f"  下载成功 {url} ({len(raw)} 字节)")
-            return raw.decode("utf-8", errors="replace")
+                return resp.read().decode("utf-8", errors="replace")
         except Exception as exc:  # noqa: BLE001
-            last_err = exc
-            print(f"  下载失败 {url} -> {exc}")
-    raise RuntimeError(f"所有地址均失败: {last_err}")
+            last = exc
+    raise RuntimeError(f"所有地址均失败: {last}")
 
 
 def attr(line, name):
@@ -126,29 +134,32 @@ def parse(text, src_rank, force_group=None, skip=None):
         if not line.startswith("#EXTINF"):
             continue
         url = ""
+        vlc_ua = ""
         for nxt in lines[i + 1:]:
             nxt = nxt.strip()
             if not nxt:
                 continue
-            if nxt.startswith("#"):
+            if nxt.startswith("#EXTINF"):
                 break
+            if nxt.startswith("#EXTVLCOPT"):
+                m = re.search(r"http-user-agent=(\S+)", nxt)
+                if m:
+                    vlc_ua = m.group(1)
+                continue
+            if nxt.startswith("#"):
+                continue
             url = nxt
             break
-        if not url or not re.match(r"^(https?|rtmp|rtsp)://", url):
+        if not re.match(r"^https?://", url):
             continue
-
         name = re.sub(r"^#EXTINF:[^,]*,\s*", "", line).strip()
-        if "更新时间" in name:
+        if not name or "更新时间" in name:
             continue
         if skip and re.search(skip, name):
             continue
-
         group = force_group or GROUP_MAP.get(attr(line, "group-title"), attr(line, "group-title"))
         if not group:
             continue
-        if group in ("地方频道", "其他") and GD_RE.search(name):
-            group = "广东频道"
-
         items.append(
             {
                 "name": name,
@@ -156,7 +167,7 @@ def parse(text, src_rank, force_group=None, skip=None):
                 "logo": attr(line, "tvg-logo"),
                 "tvg_id": attr(line, "tvg-id"),
                 "tvg_name": attr(line, "tvg-name"),
-                "ua": attr(line, "http-user-agent"),
+                "ua": attr(line, "http-user-agent") or vlc_ua,
                 "url": url,
                 "src": src_rank,
             }
@@ -170,7 +181,7 @@ def quality(name):
         return 60
     if re.search(r"超清|蓝光|1080|FHD|高清|HD", n):
         return 50
-    if re.search(r"720|超高清", n):
+    if re.search(r"720", n):
         return 40
     if re.search(r"标清|SD|576|480", n):
         return 10
@@ -178,7 +189,11 @@ def quality(name):
 
 
 def base_key(name):
-    n = name.upper()
+    n = name.upper().strip()
+    # 央视统一成 CCTV+数字，避免「CCTV1」「CCTV-1 综合」「央视一套」重复
+    m = re.match(r"^(CCTV|央视)[\-\s]?(\d{1,2})(\+|PLUS)?", n)
+    if m:
+        return f"CCTV{int(m.group(2))}" + ("PLUS" if m.group(3) else "")
     n = re.sub(r"（[^）]*）|\([^)]*\)|\[[^\]]*\]", "", n)
     n = re.sub(
         r"8K|4K|UHD|FHD|HD|SD|1080P?|720P?|576P?|480P?|超高清|超清|高清|标清|蓝光|"
@@ -189,48 +204,101 @@ def base_key(name):
     return re.sub(r"[\s\-_·.、|/]+", "", n)
 
 
+def probe(url):
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (AppleTV; APTV)",
+                "Range": "bytes=0-4095",
+                "Accept": "*/*",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT) as resp:
+            code = resp.getcode()
+            if code not in (200, 206):
+                return False
+            head = resp.read(4096)
+        if not head:
+            return False
+        return (b"#EXTM3U" in head) or (b"m3u8" in head) or (b".ts" in head) or head[:1] == b"\x47"
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def sort_key(item):
     group = item["group"]
-    idx = GROUP_ORDER.index(group) if group in GROUP_ORDER else 99
-    return (idx, group, item["name"])
+    gidx = GROUP_ORDER.index(group) if group in GROUP_ORDER else 99
+    m = re.match(r"CCTVV?(\d+)", re.sub(r"[\s\-]", "", item["group_name"]), re.I)
+    if m:
+        return (gidx, 0, int(m.group(1)), item["name"])
+    if "卫视" in group:
+        return (gidx, 1, 0, item["name"])
+    return (gidx, 2, 0, item["name"])
 
 
 def build():
-    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     all_items = []
-    order = sorted(
-        enumerate(SOURCES), key=lambda pair: (0 if pair[1].get("first") else 1, pair[0])
-    )
+    order = sorted(enumerate(SOURCES), key=lambda p: (0 if p[1].get("first") else 1, p[0]))
     for rank, src in order:
-        print(f"抓取上游 #{rank + 1} {src['name']}")
-        if src.get("file"):
-            with open(os.path.join(repo_root, src["file"]), encoding="utf-8") as fh:
-                text = fh.read()
-        else:
-            text = fetch(src["urls"])
-        all_items.extend(parse(text, rank, src["force_group"], src["skip"]))
-
-    print(f"解析合计 {len(all_items)} 条")
-
-    seen_url = set()
-    best = {}
-    for item in all_items:
-        if item["url"] in seen_url:
+        print(f"[抓取] {src['name']}")
+        try:
+            if src.get("file"):
+                with open(os.path.join(REPO_ROOT, src["file"]), encoding="utf-8") as fh:
+                    text = fh.read()
+            else:
+                text = fetch(src["urls"])
+        except Exception as exc:  # noqa: BLE001
+            print(f"  跳过（{exc}）")
             continue
-        seen_url.add(item["url"])
+        items = parse(text, rank, src.get("force_group"), src.get("skip"))
+        print(f"  {len(items)} 条")
+        all_items.extend(items)
 
-        score = quality(item["name"])
-        if item["url"].startswith("https://"):
-            score += 2
+    # 归组后按频道聚合，保留全部候选线路
+    chans = {}
+    for item in all_items:
+        group = item["group"]
+        if group in ("地方频道", "其他") and GD_RE.search(item["name"]):
+            group = "广东频道·公网"
+        item["group"] = group
+        key = (group, base_key(item["name"]))
+        chans.setdefault(key, []).append(item)
 
-        key = (item["group"], base_key(item["name"]))
-        old = best.get(key)
-        if old is None or score > old[0] or (score == old[0] and item["src"] < old[1]["src"]):
-            best[key] = (score, item)
+    print(f"频道去重后 {len(chans)} 个，候选线路 {len(all_items)} 条")
 
-    kept = [v[1] for v in best.values()]
+    # 全局 URL 测活（同一地址只测一次）
+    urls = sorted({i["url"] for i in all_items})
+    print(f"开始测活 {len(urls)} 条线路…")
+    with ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
+        results = list(pool.map(probe, urls))
+    alive = dict(zip(urls, results))
+    print(f"可用线路 {sum(1 for v in alive.values() if v)} / {len(urls)}")
+
+    kept = []
+    stats = {"total_channels": len(chans), "alive_channels": 0, "fallback_channels": 0}
+    per_group = {}
+    for (group, _), cands in chans.items():
+        cands.sort(
+            key=lambda c: (
+                0 if alive.get(c["url"]) else 1,
+                -quality(c["name"]),
+                0 if c["url"].startswith("https://") else 1,
+                c["src"],
+            )
+        )
+        best = cands[0]
+        if alive.get(best["url"]):
+            stats["alive_channels"] += 1
+        else:
+            stats["fallback_channels"] += 1
+            best["origin_group"] = best["group"]
+            best["group"] = "备用·待验证"
+        best = dict(best, group_name=best["name"])
+        kept.append(best)
+        per_group[best["group"]] = per_group.get(best["group"], 0) + 1
+
     kept.sort(key=sort_key)
-    print(f"去重保优后 {len(kept)} 条")
 
     out = [
         HEADER,
@@ -255,13 +323,16 @@ def build():
     with open(OUTPUT, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(out) + "\n")
 
-    stats = {}
-    for item in kept:
-        stats[item["group"]] = stats.get(item["group"], 0) + 1
-    print(f"已写出 {OUTPUT}")
+    stats["groups"] = per_group
+    os.makedirs(os.path.dirname(STATUS), exist_ok=True)
+    with open(STATUS, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(stats, fh, ensure_ascii=False, indent=2)
+
+    print(f"已写出 {OUTPUT}：{len(kept)} 个频道")
     for group in GROUP_ORDER:
-        if group in stats:
-            print(f"  {group}: {stats[group]}")
+        if group in per_group:
+            print(f"  {group}: {per_group[group]}")
+    print(f"实测可用 {stats['alive_channels']}，备用兜底 {stats['fallback_channels']}")
 
 
 if __name__ == "__main__":
