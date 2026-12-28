@@ -45,6 +45,15 @@ SOURCES = [
             r"^内蒙古|^青海|^海南|^宁夏|^甘肃|^厦门"
         ),
     },
+    {
+        # 公网可访问的广东本地台，由本地实测后整理，见 data/guangdong.m3u
+        "name": "公网广东台",
+        "file": "data/guangdong.m3u",
+        "force_group": "广东频道·公网",
+        "skip": None,
+        # 优先处理：同一流地址若多个源都有，保留到「广东频道·公网」分组
+        "first": True,
+    },
 ]
 
 OUTPUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "aptv-merged.m3u")
@@ -65,6 +74,7 @@ GROUP_ORDER = [
     "央视频道",
     "卫视频道",
     "广东频道",
+    "广东频道·公网",
     "4K/8K频道",
     "电影频道",
     "历年春晚",
@@ -186,12 +196,19 @@ def sort_key(item):
 
 
 def build():
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     all_items = []
-    for rank, src in enumerate(SOURCES):
+    order = sorted(
+        enumerate(SOURCES), key=lambda pair: (0 if pair[1].get("first") else 1, pair[0])
+    )
+    for rank, src in order:
         print(f"抓取上游 #{rank + 1} {src['name']}")
-        all_items.extend(
-            parse(fetch(src["urls"]), rank, src["force_group"], src["skip"])
-        )
+        if src.get("file"):
+            with open(os.path.join(repo_root, src["file"]), encoding="utf-8") as fh:
+                text = fh.read()
+        else:
+            text = fetch(src["urls"])
+        all_items.extend(parse(text, rank, src["force_group"], src["skip"]))
 
     print(f"解析合计 {len(all_items)} 条")
 
