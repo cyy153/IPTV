@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import json
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -68,6 +69,13 @@ STATUS = os.path.join(REPO_ROOT, "data", "status.json")
 
 PROBE_WORKERS = 32
 PROBE_TIMEOUT = 10
+
+GROUP_ALIAS = {
+    "卫视高清": "卫视频道",
+    "卫视备用": "卫视频道",
+    "央视": "央视频道",
+    "卫视": "卫视频道",
+}
 
 GROUP_MAP = {
     "央视IPV4": "央视频道",
@@ -205,6 +213,12 @@ def base_key(name):
 
 
 def probe(url):
+    """返回 alive / dead / unknown
+
+    alive   : 明确取到内容
+    dead    : 明确被拒（4xx/5xx、连接被拒、域名解析失败）
+    unknown : 超时等不确定情况——多为运营商或地域限制，不能据此判死
+    """
     try:
         req = urllib.request.Request(
             url,
@@ -217,13 +231,21 @@ def probe(url):
         with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT) as resp:
             code = resp.getcode()
             if code not in (200, 206):
-                return False
+                return "dead"
             head = resp.read(4096)
         if not head:
-            return False
-        return (b"#EXTM3U" in head) or (b"m3u8" in head) or (b".ts" in head) or head[:1] == b"\x47"
-    except Exception:  # noqa: BLE001
-        return False
+            return "unknown"
+        ok = (b"#EXTM3U" in head) or (b"m3u8" in head) or (b".ts" in head) or head[:1] == b"\x47"
+        return "alive" if ok else "unknown"
+    except urllib.error.HTTPError:
+        return "dead"
+    except urllib.error.URLError as exc:
+        reason = str(getattr(exc, "reason", exc))
+        if "Name or service" in reason or "No address" in reason or "refused" in reason:
+            return "dead"
+        return "unknown"
+    except Exception:
+        return "unknown"
 
 
 def sort_key(item):
@@ -258,7 +280,9 @@ def build():
     # 归组后按频道聚合，保留全部候选线路
     chans = {}
     for item in all_items:
-        group = item["group"]
+        group = GROUP_ALIAS.get(item["group"], item["group"])
+        if group not in GROUP_ORDER and group.endswith("频道") and group != "备用·待验证":
+            group = "地方频道"
         if group in ("地方频道", "其他") and GD_RE.search(item["name"]):
             group = "广东频道·公网"
         item["group"] = group
@@ -272,28 +296,36 @@ def build():
     print(f"开始测活 {len(urls)} 条线路…")
     with ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
         results = list(pool.map(probe, urls))
-    alive = dict(zip(urls, results))
-    print(f"可用线路 {sum(1 for v in alive.values() if v)} / {len(urls)}")
+    state = dict(zip(urls, results))
+    print(
+        f"线路状态：alive {sum(1 for v in state.values() if v == 'alive')} / "
+        f"dead {sum(1 for v in state.values() if v == 'dead')} / "
+        f"unknown {sum(1 for v in state.values() if v == 'unknown')}"
+    )
 
     kept = []
     stats = {"total_channels": len(chans), "alive_channels": 0, "fallback_channels": 0}
     per_group = {}
     for (group, _), cands in chans.items():
+        tier = {"alive": 0, "unknown": 1, "dead": 2}
         cands.sort(
             key=lambda c: (
-                0 if alive.get(c["url"]) else 1,
+                tier.get(state.get(c["url"], "unknown"), 1),
                 -quality(c["name"]),
                 0 if c["url"].startswith("https://") else 1,
                 c["src"],
             )
         )
         best = cands[0]
-        if alive.get(best["url"]):
+        best_state = state.get(best["url"], "unknown")
+        if best_state == "alive":
             stats["alive_channels"] += 1
-        else:
+        elif best_state == "dead":
             stats["fallback_channels"] += 1
             best["origin_group"] = best["group"]
             best["group"] = "备用·待验证"
+        else:
+            stats["unknown_channels"] = stats.get("unknown_channels", 0) + 1
         best = dict(best, group_name=best["name"])
         kept.append(best)
         per_group[best["group"]] = per_group.get(best["group"], 0) + 1
