@@ -41,6 +41,20 @@ SOURCES = [
         "name": "fanmingming/index",
         "urls": ["https://m3u.ibert.me/fmml_index.m3u"],
     },
+    {
+        "name": "fanmingming/ipv4",
+        "urls": [
+            "https://raw.githubusercontent.com/fanmingming/live/main/tv/m3u/ipv4.m3u",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/fanmingming/live/main/tv/m3u/ipv4.m3u",
+        ],
+    },
+    {
+        "name": "YanG-1989",
+        "urls": [
+            "https://raw.githubusercontent.com/YanG-1989/m3u/main/Gather.m3u",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/YanG-1989/m3u/main/Gather.m3u",
+        ],
+    },
 
     {
         "name": "imDazui/广东本地",
@@ -273,15 +287,19 @@ def is_ipv6(url):
     return bool(m)
 
 
+STATE_RANK = {"alive": 0, "unknown": 1, "dead": 2, "ipv6": 3}
+
+
 def sort_key(item):
     group = item["group"]
     gidx = GROUP_ORDER.index(group) if group in GROUP_ORDER else 99
+    srank = STATE_RANK.get(item.get("state", "unknown"), 1)
     m = re.match(r"CCTVV?(\d+)", re.sub(r"[\s\-]", "", item["group_name"]), re.I)
     if m:
-        return (gidx, 0, int(m.group(1)), item["name"])
+        return (gidx, srank, 0, int(m.group(1)), item["name"])
     if "卫视" in group:
-        return (gidx, 1, 0, item["name"])
-    return (gidx, 2, 0, item["name"])
+        return (gidx, srank, 1, 0, item["name"])
+    return (gidx, srank, 2, 0, item["name"])
 
 
 def build():
@@ -351,19 +369,13 @@ def build():
         best_state = state.get(best["url"], "unknown")
         if is_ipv6(best["url"]):
             stats["ipv6_only"] = stats.get("ipv6_only", 0) + 1
-            best = dict(best, group_name=best["name"], origin_group=best["group"], group="备用·仅IPv6")
-            kept.append(best)
-            per_group[best["group"]] = per_group.get(best["group"], 0) + 1
-            continue
         if best_state == "alive":
             stats["alive_channels"] += 1
         elif best_state == "dead":
             stats["fallback_channels"] += 1
-            best["origin_group"] = best["group"]
-            best["group"] = "备用·待验证"
         else:
             stats["unknown_channels"] = stats.get("unknown_channels", 0) + 1
-        best = dict(best, group_name=best["name"])
+        best = dict(best, group_name=best["name"], state=best_state)
         kept.append(best)
         per_group[best["group"]] = per_group.get(best["group"], 0) + 1
 
