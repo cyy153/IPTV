@@ -1,13 +1,13 @@
 {
-  "total_channels": 599,
-  "alive_channels": 203,
-  "fallback_channels": 176,
-  "unknown_channels": 220,
+  "total_channels": 567,
+  "alive_channels": 205,
+  "fallback_channels": 146,
+  "unknown_channels": 216,
   "groups": {
     "广东频道·公网": 7,
     "央视频道": 30,
     "卫视频道": 44,
-    "备用·待验证": 176,
+    "备用·待验证": 146,
     "4K/8K频道": 13,
     "历年春晚": 53,
     "电影频道": 66,
@@ -17,7 +17,6 @@
     "纪录频道": 19,
     "解说频道": 2,
     "音乐频道": 2,
-    "央视备用": 2,
     "广东频道·电信": 15
   }
 }
