@@ -21,16 +21,17 @@ jobs:
         uses: actions/checkout@v4
 
       - name: 抓取并合并上游源
+        timeout-minutes: 25
         run: python3 scripts/merge.py
 
       - name: 提交更新
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -z "$(git status --porcelain -- aptv-merged.m3u)" ]; then
+          git add aptv-merged.m3u data/status.json
+          if git diff --cached --quiet; then
             echo "本次没有变化，跳过提交"
           else
-            git add aptv-merged.m3u
             git commit -m "自动更新直播源 $(date -u '+%Y-%m-%d %H:%M UTC')"
             git push
           fi
