@@ -79,6 +79,21 @@ GROUP_ALIAS = {
     "卫视": "卫视频道",
 }
 
+# 上游各种杂乱分组统一归位
+GROUP_RULES = [
+    (r"地方", "地方频道"),
+    (r"体育|赛事|足球|篮球|网球", "体育频道"),
+    (r"电影|影视|剧场|大片|NewTV|iHOT|SiTV|影院|院线", "电影频道"),
+    (r"少儿|卡通|儿童|动漫", "儿童频道"),
+    (r"纪录|纪实|探索", "纪录频道"),
+    (r"音乐|演唱会", "音乐频道"),
+    (r"春晚", "历年春晚"),
+    (r"4K|8K|超高清", "4K/8K频道"),
+    (r"央视|CCTV", "央视频道"),
+    (r"卫视", "卫视频道"),
+    (r"解说", "解说频道"),
+]
+
 GROUP_MAP = {
     "央视IPV4": "央视频道",
     "央视IPV6": "央视频道",
@@ -98,6 +113,7 @@ GROUP_ORDER = [
     "广东频道·电信",
     "4K/8K频道",
     "电影频道",
+    "体育频道",
     "历年春晚",
     "纪录频道",
     "儿童频道",
@@ -107,6 +123,7 @@ GROUP_ORDER = [
     "解说频道",
     "其他",
     "备用·待验证",
+    "备用·仅IPv6",
 ]
 
 GD_RE = re.compile(
@@ -250,6 +267,12 @@ def probe(url):
         return "unknown"
 
 
+def is_ipv6(url):
+    """判断线路是否为 IPv6 直连地址"""
+    m = re.search(r"//\[([0-9a-fA-F:]+)\]", url)
+    return bool(m)
+
+
 def sort_key(item):
     group = item["group"]
     gidx = GROUP_ORDER.index(group) if group in GROUP_ORDER else 99
@@ -283,8 +306,13 @@ def build():
     chans = {}
     for item in all_items:
         group = GROUP_ALIAS.get(item["group"], item["group"])
-        if group not in GROUP_ORDER and group.endswith("频道") and group != "备用·待验证":
-            group = "地方频道"
+        if group not in GROUP_ORDER and not group.startswith("备用"):
+            mapped = None
+            for pat, target in GROUP_RULES:
+                if re.search(pat, group, re.I):
+                    mapped = target
+                    break
+            group = mapped or "其他"
         if group in ("地方频道", "其他") and GD_RE.search(item["name"]):
             group = "广东频道·公网"
         item["group"] = group
@@ -312,6 +340,7 @@ def build():
         tier = {"alive": 0, "unknown": 1, "dead": 2}
         cands.sort(
             key=lambda c: (
+                1 if is_ipv6(c["url"]) else 0,
                 tier.get(state.get(c["url"], "unknown"), 1),
                 -quality(c["name"]),
                 0 if c["url"].startswith("https://") else 1,
@@ -320,6 +349,12 @@ def build():
         )
         best = cands[0]
         best_state = state.get(best["url"], "unknown")
+        if is_ipv6(best["url"]):
+            stats["ipv6_only"] = stats.get("ipv6_only", 0) + 1
+            best = dict(best, group_name=best["name"], origin_group=best["group"], group="备用·仅IPv6")
+            kept.append(best)
+            per_group[best["group"]] = per_group.get(best["group"], 0) + 1
+            continue
         if best_state == "alive":
             stats["alive_channels"] += 1
         elif best_state == "dead":
