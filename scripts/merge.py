@@ -144,6 +144,12 @@ GD_RE = re.compile(
     "广东|广州|深圳|珠海|汕头|佛山|韶关|湛江|肇庆|江门|茂名|惠州|梅州|汕尾|河源|阳江|清远|东莞|中山|潮州|揭阳|云浮|番禺|增城|顺德|南海"
 )
 
+GLOBAL_SKIP = re.compile(
+    r"支持作者|打赏|赞助|捐赠|广告|公告|测试|示例|"
+    r"CGTN|中国国际电视台|国际频道|外语|CCTV-?4K|CCTV-?8K",
+    re.I,
+)
+
 HEADER = (
     '#EXTM3U x-tvg-url="https://epg.aptv.app/pp.xml.gz,https://epg.aptv.app/xml,'
     'http://epg.51zmt.top:8000/e.xml" catchup="append" '
@@ -195,6 +201,8 @@ def parse(text, src_rank, force_group=None, skip=None):
             continue
         name = re.sub(r"^#EXTINF:[^,]*,\s*", "", line).strip()
         if not name or "更新时间" in name:
+            continue
+        if GLOBAL_SKIP.search(name):
             continue
         if skip and re.search(skip, name):
             continue
@@ -290,15 +298,39 @@ def is_ipv6(url):
 STATE_RANK = {"alive": 0, "unknown": 1, "dead": 2, "ipv6": 3}
 
 
+CN_NAMES = {
+    1: "综合", 2: "财经", 3: "综艺", 4: "中文国际", 5: "体育", 6: "电影",
+    7: "国防军事", 8: "电视剧", 9: "纪录", 10: "科教", 11: "戏曲",
+    12: "社会与法", 13: "新闻", 14: "少儿", 15: "音乐", 16: "奥林匹克",
+    17: "农业农村",
+}
+
+
+def norm_cctv(name):
+    """把各种写法统一成 CCTV-1 综合 这种格式"""
+    n = name.upper().strip()
+    m = re.match(r"^CCTV[\s\-]*?(\d{1,2})\s*(\+|PLUS)?", n)
+    if not m:
+        return None
+    num = int(m.group(1))
+    if num < 1 or num > 17:
+        return None
+    suffix = "+" if m.group(2) else ""
+    if num == 5 and suffix:
+        return "CCTV-5+ 体育赛事"
+    return f"CCTV-{num}{suffix} {CN_NAMES.get(num, '综合')}"
+
+
 def sort_key(item):
     group = item["group"]
     gidx = GROUP_ORDER.index(group) if group in GROUP_ORDER else 99
     srank = STATE_RANK.get(item.get("state", "unknown"), 1)
+    # 央视频道严格按频道号排，不受可用性影响
     m = re.match(r"CCTVV?(\d+)", re.sub(r"[\s\-]", "", item["group_name"]), re.I)
     if m:
-        return (gidx, srank, 0, int(m.group(1)), item["name"])
+        return (gidx, 0, 0, int(m.group(1)), item["name"])
     if "卫视" in group:
-        return (gidx, srank, 1, 0, item["name"])
+        return (gidx, 0, 1, 0, item["name"])
     return (gidx, srank, 2, 0, item["name"])
 
 
@@ -333,6 +365,12 @@ def build():
             group = mapped or "其他"
         if group in ("地方频道", "其他") and GD_RE.search(item["name"]):
             group = "广东频道·公网"
+        if item["name"].startswith("CHC"):
+            group = "电影频道"
+        if group == "央视频道":
+            fixed = norm_cctv(item["name"])
+            if fixed:
+                item["name"] = fixed
         item["group"] = group
         key = (group, base_key(item["name"]))
         chans.setdefault(key, []).append(item)
