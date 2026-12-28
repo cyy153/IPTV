@@ -21,11 +21,15 @@
 | --- | --- |
 | [Kimentanm/aptv](https://github.com/Kimentanm/aptv) | 央视、卫视，带台标与回看参数 |
 | [vbskycn/iptv](https://github.com/vbskycn/iptv) | 央卫、电影、纪录、地方台，每日更新 |
-| [imDazui/Tvlist-awesome-m3u-m3u8](https://github.com/imDazui/Tvlist-awesome-m3u-m3u8) | 广东本地台 |
+| [imDazui/Tvlist-awesome-m3u-m3u8](https://github.com/imDazui/Tvlist-awesome-m3u-m3u8) | 广东本地台（需广东省内电信网络） |
+| `data/guangdong.m3u` | 公网实测可用的广东本地台，手动整理 |
 
 ## 分组
 
-央视频道 / 卫视频道 / 广东频道 / 4K·8K频道 / 电影频道 / 历年春晚 / 纪录频道 / 儿童频道 / 音乐频道 / 地方频道 / 数字频道 / 解说频道
+央视频道 / 卫视频道 / 广东频道 / 广东频道·公网 / 4K·8K频道 / 电影频道 / 历年春晚 / 纪录频道 / 儿童频道 / 音乐频道 / 地方频道 / 数字频道 / 解说频道
+
+- **广东频道**：来自广东电信 IPTV 列表，需广东省内电信宽带才能播放
+- **广东频道·公网**：实测在普通公网可播放的广东本地台，无需电信网络
 
 ## 目录结构
 
