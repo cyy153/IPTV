@@ -27,7 +27,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git diff --quiet -- aptv-merged.m3u; then
+          if [ -z "$(git status --porcelain -- aptv-merged.m3u)" ]; then
             echo "本次没有变化，跳过提交"
           else
             git add aptv-merged.m3u
