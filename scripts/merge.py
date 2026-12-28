@@ -33,11 +33,6 @@ SOURCES = [
         "urls": ["https://m3u.ibert.me/fmml_itv.m3u"],
     },
     {
-        "name": "fanmingming/ipv6",
-        "urls": ["https://m3u.ibert.me/fmml_ipv6.m3u"],
-        "require_ipv6": True,
-    },
-    {
         "name": "fanmingming/index",
         "urls": [
             "https://m3u.ibert.me/fmml_index.m3u",
@@ -329,6 +324,16 @@ def probe(url, _retry=True):
         return "unknown"
 
 
+IPV6_ALLOW = ("240e",)  # 240e=电信；2409=移动、2408=联通，跨网无法访问
+
+
+def is_ipv6_usable(url):
+    m = re.search(r"//\[([0-9a-fA-F:]+)\]", url)
+    if not m:
+        return True
+    return m.group(1).lower().startswith(IPV6_ALLOW)
+
+
 def is_ipv6(url):
     """判断线路是否为 IPv6 直连地址"""
     m = re.search(r"//\[([0-9a-fA-F:]+)\]", url)
@@ -454,8 +459,9 @@ def build():
             )
         )
         v4 = [c for c in cands if not is_ipv6(c["url"])]
-        v6 = [c for c in cands if is_ipv6(c["url"])]
+        v6 = [c for c in cands if is_ipv6(c["url"]) and is_ipv6_usable(c["url"])]
         chans[key] = v4[: MAX_CANDS - 1] + v6[:1]
+    chans = {k: v for k, v in chans.items() if v}
     all_items = [c for cands in chans.values() for c in cands]
 
     print(f"频道去重后 {len(chans)} 个，候选线路 {len(all_items)} 条")
@@ -498,9 +504,26 @@ def build():
             stats["unknown_channels"] = stats.get("unknown_channels", 0) + 1
         best = dict(best, group_name=best["name"], state=best_state)
         if not is_ipv6(best["url"]):
-            v6 = next((c["url"] for c in cands if is_ipv6(c["url"])), "")
+            v6 = next(
+                (c["url"] for c in cands if is_ipv6(c["url"]) and is_ipv6_usable(c["url"])), ""
+            )
             if v6:
                 best["alt"] = v6
+                best["alt_label"] = "（IPv6 电信）"
+            else:
+                v4 = next(
+                    (
+                        c["url"]
+                        for c in cands
+                        if c["url"] != best["url"]
+                        and not is_ipv6(c["url"])
+                        and (state.get(c["url"]) != "dead" or best_state == "dead")
+                    ),
+                    "",
+                )
+                if v4:
+                    best["alt"] = v4
+                    best["alt_label"] = "（备用）"
         kept.append(best)
         per_group[best["group"]] = per_group.get(best["group"], 0) + 1
 
@@ -526,7 +549,7 @@ def build():
         out.append(f'#EXTINF:-1 {" ".join(attrs)},{item["name"]}')
         out.append(item["url"])
         if item.get("alt"):
-            out.append(f'#EXTINF:-1 {" ".join(attrs)},{item["name"]}（IPv6）')
+            out.append(f'#EXTINF:-1 {" ".join(attrs)},{item["name"]}{item.get("alt_label", "（备用）")}')
             out.append(item["alt"])
 
     with open(OUTPUT, "w", encoding="utf-8", newline="\n") as fh:
