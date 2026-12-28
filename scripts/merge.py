@@ -181,7 +181,7 @@ GD_RE = re.compile(
 )
 
 GLOBAL_SKIP = re.compile(
-    r"支持作者|打赏|赞助|捐赠|广告|公告|测试|示例|"
+    r"支持作者|打赏|赞助|捐赠|广告|公告|测试|示例|咪咕|移动直播|移动魔百和|"
     r"CGTN|中国国际电视台|国际频道|外语|CCTV-?4K|CCTV-?8K",
     re.I,
 )
@@ -413,6 +413,20 @@ def build():
             group = "广东频道·公网"
         if group in DROP_GROUPS:
             continue
+        if group != "央视频道" and re.search(
+            r"纪实|纪录片|纪录频道|Discovery|求索纪录|全纪实|金鹰纪实|国家地理", item["name"], re.I
+        ):
+            group = "纪录频道"
+        if group in ("纪录频道", "纪录", "记录频道"):
+            if re.search(r"纪实|纪录|记录|Discovery|求索|全纪实|金鹰|国家地理|NATIONAL GEO", item["name"], re.I):
+                group = "纪录频道"
+            else:
+                group = "地方频道"
+        if group == "其他" and re.search(
+            r"浙江|江苏|山东|湖南|湖北|河南|河北|四川|福建|安徽|江西|辽宁|吉林|黑龙江|陕西|山西|云南|贵州|广西|内蒙古|新疆|甘肃|宁夏|青海|西藏|海南|北京|上海|天津|重庆",
+            item["name"],
+        ):
+            group = "地方频道"
         if group == "其他" and item["src"] in bulk_ranks:
             continue
         if item["name"].startswith("CHC"):
@@ -439,7 +453,9 @@ def build():
                 c["src"],
             )
         )
-        chans[key] = cands[:MAX_CANDS]
+        v4 = [c for c in cands if not is_ipv6(c["url"])]
+        v6 = [c for c in cands if is_ipv6(c["url"])]
+        chans[key] = v4[: MAX_CANDS - 1] + v6[:1]
     all_items = [c for cands in chans.values() for c in cands]
 
     print(f"频道去重后 {len(chans)} 个，候选线路 {len(all_items)} 条")
@@ -481,6 +497,10 @@ def build():
         else:
             stats["unknown_channels"] = stats.get("unknown_channels", 0) + 1
         best = dict(best, group_name=best["name"], state=best_state)
+        if not is_ipv6(best["url"]):
+            v6 = next((c["url"] for c in cands if is_ipv6(c["url"])), "")
+            if v6:
+                best["alt"] = v6
         kept.append(best)
         per_group[best["group"]] = per_group.get(best["group"], 0) + 1
 
@@ -505,6 +525,9 @@ def build():
         attrs.append(f'group-title="{item["group"]}"')
         out.append(f'#EXTINF:-1 {" ".join(attrs)},{item["name"]}')
         out.append(item["url"])
+        if item.get("alt"):
+            out.append(f'#EXTINF:-1 {" ".join(attrs)},{item["name"]}（IPv6）')
+            out.append(item["alt"])
 
     with open(OUTPUT, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(out) + "\n")
