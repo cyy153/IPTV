@@ -1,22 +1,50 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""抓取两个上游直播源，合并去重并优先保留高画质线路，生成 aptv-merged.m3u"""
+"""抓取上游直播源，合并去重并优先保留高画质线路，生成 aptv-merged.m3u
+
+个人测试用途，仅收集公开可访问的流地址。
+"""
 
 import re
 import os
 import sys
 import urllib.request
 
-# 上游源（第一项为 GitHub 直连，第二项为加速镜像，直连失败时自动回退）
+# 上游源：urls 依次尝试（直连失败自动回退到镜像）
+# force_group 为 None 时沿用原列表分组；skip 用于过滤与主列表重复的频道
 SOURCES = [
-    [
-        "https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u",
-    ],
-    [
-        "https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
-    ],
+    {
+        "name": "Kimentanm/aptv",
+        "urls": [
+            "https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u",
+        ],
+        "force_group": None,
+        "skip": None,
+    },
+    {
+        "name": "vbskycn/iptv",
+        "urls": [
+            "https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
+        ],
+        "force_group": None,
+        "skip": None,
+    },
+    {
+        "name": "imDazui/广东IPTV",
+        "urls": [
+            "https://raw.githubusercontent.com/imDazui/Tvlist-awesome-m3u-m3u8/master/m3u/%E5%B9%BF%E4%B8%9Ciptv.m3u",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/imDazui/Tvlist-awesome-m3u-m3u8/master/m3u/%E5%B9%BF%E4%B8%9Ciptv.m3u",
+        ],
+        "force_group": "广东频道",
+        # 央视、卫视、课堂点播类已在主列表或不适合直播观看，这里只留广东本地台
+        "skip": (
+            r"^CCTV|课堂|卫视$|^东方|^上海|^天津|^北京|^湖南|^浙江|^江苏|^安徽|^山东|^江西|^湖北|^辽宁|"
+            r"^黑龙江|^贵州|^四川|^河南|^云南|^重庆|^河北|^东南|^广西|^吉林|^陕西|^山西|"
+            r"^内蒙古|^青海|^海南|^宁夏|^甘肃|^厦门"
+        ),
+    },
 ]
 
 OUTPUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "aptv-merged.m3u")
@@ -36,6 +64,7 @@ GROUP_MAP = {
 GROUP_ORDER = [
     "央视频道",
     "卫视频道",
+    "广东频道",
     "4K/8K频道",
     "电影频道",
     "历年春晚",
@@ -48,6 +77,11 @@ GROUP_ORDER = [
     "其他",
 ]
 
+# 广东省内地市台关键词，用于把散落在地方频道里的广东台归入「广东频道」
+GD_RE = re.compile(
+    "广东|广州|深圳|珠海|汕头|佛山|韶关|湛江|肇庆|江门|茂名|惠州|梅州|汕尾|河源|阳江|清远|东莞|中山|潮州|揭阳|云浮|番禺|增城|顺德|南海"
+)
+
 HEADER = (
     '#EXTM3U x-tvg-url="https://epg.aptv.app/pp.xml.gz,https://epg.aptv.app/xml,'
     'http://epg.51zmt.top:8000/e.xml" catchup="append" '
@@ -56,7 +90,6 @@ HEADER = (
 
 
 def fetch(urls, timeout=30):
-    """依次尝试多个地址，返回第一个成功下载的文本"""
     last_err = None
     for url in urls:
         try:
@@ -76,8 +109,7 @@ def attr(line, name):
     return m.group(1) if m else ""
 
 
-def parse(text, src_rank):
-    """把 m3u 文本解析为条目列表"""
+def parse(text, src_rank, force_group=None, skip=None):
     lines = text.splitlines()
     items = []
     for i, line in enumerate(lines):
@@ -96,10 +128,16 @@ def parse(text, src_rank):
             continue
 
         name = re.sub(r"^#EXTINF:[^,]*,\s*", "", line).strip()
-        group = attr(line, "group-title")
-        group = GROUP_MAP.get(group, group)
-        if not group or "更新时间" in name:
+        if "更新时间" in name:
             continue
+        if skip and re.search(skip, name):
+            continue
+
+        group = force_group or GROUP_MAP.get(attr(line, "group-title"), attr(line, "group-title"))
+        if not group:
+            continue
+        if group in ("地方频道", "其他") and GD_RE.search(name):
+            group = "广东频道"
 
         items.append(
             {
@@ -117,7 +155,6 @@ def parse(text, src_rank):
 
 
 def quality(name):
-    """画质评分，数字越大越优先"""
     n = name.upper()
     if re.search(r"8K|4K|UHD", n):
         return 60
@@ -131,7 +168,6 @@ def quality(name):
 
 
 def base_key(name):
-    """频道名归一化，用于识别同一个台"""
     n = name.upper()
     n = re.sub(r"（[^）]*）|\([^)]*\)|\[[^\]]*\]", "", n)
     n = re.sub(
@@ -140,8 +176,7 @@ def base_key(name):
         "",
         n,
     )
-    n = re.sub(r"[\s\-_·.、|/]+", "", n)
-    return n
+    return re.sub(r"[\s\-_·.、|/]+", "", n)
 
 
 def sort_key(item):
@@ -152,9 +187,11 @@ def sort_key(item):
 
 def build():
     all_items = []
-    for rank, urls in enumerate(SOURCES):
-        print(f"抓取上游 #{rank + 1}")
-        all_items.extend(parse(fetch(urls), rank))
+    for rank, src in enumerate(SOURCES):
+        print(f"抓取上游 #{rank + 1} {src['name']}")
+        all_items.extend(
+            parse(fetch(src["urls"]), rank, src["force_group"], src["skip"])
+        )
 
     print(f"解析合计 {len(all_items)} 条")
 
@@ -198,9 +235,8 @@ def build():
         out.append(f'#EXTINF:-1 {" ".join(attrs)},{item["name"]}')
         out.append(item["url"])
 
-    text = "\n".join(out) + "\n"
     with open(OUTPUT, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
+        fh.write("\n".join(out) + "\n")
 
     stats = {}
     for item in kept:
