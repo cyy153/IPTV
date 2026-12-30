@@ -1,18 +1,17 @@
 {
-  "total_channels": 971,
-  "alive_channels": 274,
-  "fallback_channels": 442,
-  "unknown_channels": 255,
+  "total_channels": 958,
+  "alive_channels": 266,
+  "fallback_channels": 439,
+  "unknown_channels": 253,
   "groups": {
     "广东频道·公网": 46,
     "央视频道": 20,
-    "电影频道": 428,
+    "电影频道": 424,
     "卫视频道": 78,
     "4K/8K频道": 18,
-    "儿童频道": 39,
-    "地方频道": 298,
+    "儿童频道": 38,
+    "地方频道": 292,
     "纪录频道": 18,
-    "音乐频道": 2,
     "其他": 9,
     "广东频道·电信": 15
   }
